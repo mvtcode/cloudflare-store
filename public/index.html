@@ -1,0 +1,115 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>CF Images + R2 Upload Demo</title>
+  </head>
+  <body>
+    <h2>Upload to Cloudflare Images (Direct Upload)</h2>
+    <input id="fileImages" type="file" />
+    <button id="btnImages">Upload to Images</button>
+    <pre id="outImages"></pre>
+
+    <hr />
+
+    <h2>Upload to Cloudflare R2 (Presigned PUT)</h2>
+    <input id="fileR2" type="file" />
+    <input id="keyR2" placeholder="destination key (e.g. uploads/photo.jpg)" />
+    <button id="btnR2">Upload to R2</button>
+    <pre id="outR2"></pre>
+
+    <script>
+      document.getElementById("btnImages").addEventListener("click", async () => {
+        const f = document.getElementById("fileImages").files[0];
+        const out = document.getElementById("outImages");
+        out.textContent = "Preparing...";
+
+        if (!f) {
+          out.textContent = "Choose a file first";
+          return;
+        }
+
+        try {
+          // 1. Ask our backend for a direct upload URL
+          const r = await fetch("/api/images/direct-upload", { method: "POST" });
+          const data = await r.json();
+          if (!r.ok) {
+            out.textContent = "Server error: " + JSON.stringify(data);
+            return;
+          }
+
+          const uploadURL = data.uploadURL; // cloudflare trả uploadURL
+          console.log("Upload URL:", uploadURL);
+          console.log("File:", f.name, f.type, f.size);
+          
+          // 2. POST form-data file to uploadURL
+          const fd = new FormData();
+          fd.append("file", f);
+          
+          // Debug FormData
+          for (let [key, value] of fd.entries()) {
+            console.log("FormData entry:", key, value);
+          }
+
+          const up = await fetch(uploadURL, { 
+            method: "POST", 
+            body: fd
+          });
+          // Cloudflare Images trả json khi upload thành công
+          const upJson = await up.json();
+          if (!up.ok) {
+            out.textContent = "Upload failed: " + JSON.stringify(upJson);
+            return;
+          }
+          out.textContent = "Uploaded! result:\n" + JSON.stringify(upJson, null, 2);
+        } catch (err) {
+          out.textContent = "Error: " + err.message;
+        }
+      });
+
+      document.getElementById("btnR2").addEventListener("click", async () => {
+        const f = document.getElementById("fileR2").files[0];
+        const key = document.getElementById("keyR2").value.trim();
+        const out = document.getElementById("outR2");
+        out.textContent = "Preparing...";
+
+        if (!f || !key) {
+          out.textContent = "Choose a file and enter key";
+          return;
+        }
+
+        try {
+          // 1. Ask backend for presigned PUT URL
+          const r = await fetch("/api/r2/presign", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ key, contentType: f.type }),
+          });
+          const data = await r.json();
+          if (!r.ok) {
+            out.textContent = "Server error: " + JSON.stringify(data);
+            return;
+          }
+
+          const url = data.url;
+          // 2. PUT file binary to presigned URL
+          const put = await fetch(url, {
+            method: "PUT",
+            body: f,
+            headers: {
+              "Content-Type": f.type || "application/octet-stream",
+            },
+          });
+
+          if (!put.ok) {
+            out.textContent = "Upload failed: status " + put.status + " " + put.statusText;
+            return;
+          }
+          out.textContent = "Uploaded to R2 at key: " + key + "\nYou can access via your R2 URL if configured.";
+        } catch (err) {
+          out.textContent = "Error: " + err.message;
+        }
+      });
+    </script>
+  </body>
+</html>
